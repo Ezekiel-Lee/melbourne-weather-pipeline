@@ -1,0 +1,86 @@
+﻿name: Melbourne Weather to BigQuery
+
+on:
+  schedule:
+    # Melbourne time (UTC+11 AEDT / UTC+10 AEST):
+    # 21:00 UTC = 08:00 AM AEDT next day (07:00 AM AEST)
+    - cron: "0 21 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  load-and-model-weather:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install google-cloud-bigquery pandas requests db-dtypes
+
+      - name: Authenticate to GCP and run BigQuery loader
+        env:
+          GCP_SA_KEY_JSON: ${{ secrets.GCP_SA_KEY_JSON }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          BQ_DATASET_ID: ${{ secrets.BQ_DATASET_ID }}
+          BQ_TABLE_ID: ${{ secrets.BQ_TABLE_ID }}
+          BQ_LOCATION: ${{ secrets.BQ_LOCATION }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GCP_SA_KEY_JSON}" ]; then
+            echo "Error: GCP_SA_KEY_JSON secret is empty or not set."
+            exit 1
+          fi
+
+          KEY_FILE="${RUNNER_TEMP}/gcp-key.json"
+          printf '%s\n' "${GCP_SA_KEY_JSON}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
+          export GOOGLE_APPLICATION_CREDENTIALS="${KEY_FILE}"
+          export GCP_PROJECT_ID="${GCP_PROJECT_ID:-melbourne-weather-pipeline}"
+          export BQ_DATASET_ID="${BQ_DATASET_ID:-raw}"
+          export BQ_TABLE_ID="${BQ_TABLE_ID:-melbourne_daily_weather}"
+          export BQ_LOCATION="${BQ_LOCATION:-australia-southeast2}"
+
+          python -u load_melbourne_weather_bq.py
+
+      - name: Refresh analytics dim_date and fact_daily_weather
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          BQ_LOCATION: ${{ secrets.BQ_LOCATION }}
+        run: |
+          set -euo pipefail
+
+          KEY_FILE="${RUNNER_TEMP}/gcp-key.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="${KEY_FILE}"
+          export GCP_PROJECT_ID="${GCP_PROJECT_ID:-melbourne-weather-pipeline}"
+          export BQ_LOCATION="${BQ_LOCATION:-australia-southeast2}"
+
+          python -u - <<'EOF'
+          import os
+          from pathlib import Path
+          from google.cloud import bigquery
+
+          project_id = os.environ["GCP_PROJECT_ID"]
+          location = os.environ["BQ_LOCATION"]
+          sql_path = Path("sql/refresh_analytics.sql")
+          sql_text = sql_path.read_text(encoding="utf-8").format(project_id=project_id)
+
+          client = bigquery.Client(project=project_id, location=location)
+          job = client.query(sql_text, location=location)
+          job.result()
+          print(f"Analytics refresh completed for project: {project_id}")
+          EOF

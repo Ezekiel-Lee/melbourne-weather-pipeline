@@ -1,4 +1,4 @@
-﻿CREATE SCHEMA IF NOT EXISTS `{project_id}.analytics`
+CREATE SCHEMA IF NOT EXISTS `{project_id}.analytics`
 OPTIONS(location="australia-southeast2");
 
 CREATE OR REPLACE TABLE `{project_id}.analytics.dim_date`

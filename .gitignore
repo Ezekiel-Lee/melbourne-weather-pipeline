@@ -1,0 +1,26 @@
+# GCP Service Account Keys & Secrets
+*.json
+*key*.json
+.env
+.env.*
+!.env.example
+
+# Python bytecode & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
